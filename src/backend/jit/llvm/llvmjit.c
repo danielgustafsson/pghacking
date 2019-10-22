@@ -580,8 +580,12 @@ llvm_optimize_module(LLVMJitContext *context, LLVMModuleRef module)
 
 	if (context->base.flags & PGJIT_OPT3)
 	{
-		/* TODO: Unscientifically determined threshold */
-		LLVMPassManagerBuilderUseInlinerWithThreshold(llvm_pmb, 512);
+		/*
+		 * LLVM performs inlining with a cost model, and the threshold sets
+		 * the upper limit for the costing. TODO: Unscientifically determined
+		 * threshold
+		 */
+		LLVMPassManagerBuilderUseInlinerWithThreshold(llvm_pmb, 1024);
 	}
 	else
 	{
