@@ -3915,15 +3915,6 @@ sub checksum_disable_offline
 	return;
 }
 
-sub checksum_verify_offline
-{
-	my ($self) = @_;
-
-	PostgreSQL::Test::Utils::system_or_bail('pg_checksums', '-D',
-		$self->data_dir, '-c');
-	return;
-}
-
 =pod
 
 =back

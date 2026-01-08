@@ -1,5 +1,5 @@
 
-# Copyright (c) 2025, PostgreSQL Global Development Group
+# Copyright (c) 2026, PostgreSQL Global Development Group
 
 # Test suite for testing enabling data checksums in an online cluster,
 # comprising of a primary and a replicated standby, with concurrent activity

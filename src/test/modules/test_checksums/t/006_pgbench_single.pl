@@ -1,5 +1,5 @@
 
-# Copyright (c) 2025, PostgreSQL Global Development Group
+# Copyright (c) 2026, PostgreSQL Global Development Group
 
 # Test suite for testing enabling data checksums in an online cluster with
 # concurrent activity via pgbench runs
@@ -172,7 +172,7 @@ background_rw_pgbench($node->port);
 
 # Main test suite. This loop will start a pgbench run on the cluster and while
 # that's running flip the state of data checksums concurrently. It will then
-# randomly restart thec cluster (in fast or immediate) mode and then check for
+# randomly restart the cluster (in fast or immediate) mode and then check for
 # the desired state.  The idea behind doing things randomly is to stress out
 # any timing related issues by subjecting the cluster for varied workloads.
 # A TODO is to generate a trace such that any test failure can be traced to
@@ -183,8 +183,6 @@ for (my $i = 0; $i < $TEST_ITERATIONS; $i++)
 
 	if (!$node->is_alive)
 	{
-		random_sleep();
-
 		# Start, to do recovery, and stop
 		$node->start;
 		$node->stop('fast');
