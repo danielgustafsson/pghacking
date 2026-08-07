@@ -399,7 +399,7 @@ static ExecEvalParamCallback plpgsql_param_compile(ParamListInfo params, const P
 static void plpgsql_param_eval_var_check(void *private, ExprContext *econtext,
 										 const Param *param, NullableDatum *result);
 static void plpgsql_param_eval_var_transfer(void *private, ExprContext *econtext,
-											const Param *paran, NullableDatum *result);
+											const Param *param, NullableDatum *result);
 static void plpgsql_param_eval_var(void *private, ExprContext *econtext,
 								   const Param *param, NullableDatum *result);
 static void plpgsql_param_eval_var_ro(void *private, ExprContext *econtext,
@@ -6562,7 +6562,20 @@ plpgsql_param_compile(ParamListInfo params, const Param *param,
 		bool		isvarlena = (((PLpgSQL_var *) datum)->datatype->typlen == -1);
 
 		if (isvarlena && dno == expr->target_param && expr->expr_simple_expr)
+		{
 			paramfunc = plpgsql_param_eval_var_check;
+
+			/*
+			 * Record the identity of this specific Param node so that
+			 * plpgsql_param_eval_var_check() can recognize whether it is the
+			 * reference that exec_check_rw_parameter() selects as the
+			 * read/write-safe one (all references to the variable share the
+			 * same paramid, so only node identity can tell them apart).  The
+			 * PLpgSQL_expr itself is recovered at run time from the param
+			 * list's parserSetupArg.
+			 */
+			*private = unconstify(Param *, param);
+		}
 		else if (isvarlena)
 			paramfunc = plpgsql_param_eval_var_ro;
 		else
@@ -6602,7 +6615,6 @@ static void
 plpgsql_param_eval_var_check(void *private, ExprContext *econtext,
 							 const Param *param, NullableDatum *result)
 {
-#if 0
 	ParamListInfo params;
 	PLpgSQL_execstate *estate;
 	int			dno = param->paramid - 1;
@@ -6624,8 +6636,15 @@ plpgsql_param_eval_var_check(void *private, ExprContext *econtext,
 	if (!var->isnull &&
 		VARATT_IS_EXTERNAL_EXPANDED_RW(DatumGetPointer(var->value)))
 	{
-		PLpgSQL_expr *expr = (PLpgSQL_expr *) op->d.cparam.paramarg;
-		Param	   *param2 = (Param *) op->d.cparam.paramarg2;
+		/*
+		 * The PLpgSQL_expr for the simple expression being evaluated is made
+		 * available through the param list's parserSetupArg (see code in
+		 * exec_eval_simple_expr()), so recover it from there.  The private
+		 * pointer carries the identity of the specific Param node this step
+		 * was compiled for, which is what lets us recognize the single
+		 * reference the support function selected as read/write-safe.
+		 */
+		PLpgSQL_expr *expr = (PLpgSQL_expr *) params->parserSetupArg;
 
 		/*
 		 * We might have already figured this out while evaluating some other
@@ -6635,9 +6654,10 @@ plpgsql_param_eval_var_check(void *private, ExprContext *econtext,
 			exec_check_rw_parameter(expr, param->paramid);
 
 		/*
-		 * Update the callback pointer to match what we decided to do, so that
-		 * this function will not be called again.  Then pass off this
-		 * execution to the newly-selected function.
+		 * Dispatch according to the decision.  Because the callback can no
+		 * longer overwrite the step's function pointer to memoize the choice,
+		 * we re-check expr_rwopt on every call; that decision is cached in the
+		 * PLpgSQL_expr, so this is cheap after the first time.
 		 */
 		switch (expr->expr_rwopt)
 		{
@@ -6645,28 +6665,24 @@ plpgsql_param_eval_var_check(void *private, ExprContext *econtext,
 				Assert(false);
 				break;
 			case PLPGSQL_RWOPT_NOPE:
-				/* Force the value to read-only in all future executions */
-				op->d.cparam.paramfunc = plpgsql_param_eval_var_ro;
+				/* Force the value to read-only */
 				plpgsql_param_eval_var_ro(private, econtext, param, result);
 				break;
 			case PLPGSQL_RWOPT_TRANSFER:
 				/* There can be only one matching Param in this case */
-				Assert(param2 == expr->expr_rw_param);
+				Assert(private == expr->expr_rw_param);
 				/* When the value is read/write, transfer to exec context */
-				op->d.cparam.paramfunc = plpgsql_param_eval_var_transfer;
 				plpgsql_param_eval_var_transfer(private, econtext, param, result);
 				break;
 			case PLPGSQL_RWOPT_INPLACE:
-				if (param2 == expr->expr_rw_param)
+				if (private == expr->expr_rw_param)
 				{
 					/* When the value is read/write, deliver it as-is */
-					op->d.cparam.paramfunc = plpgsql_param_eval_var;
 					plpgsql_param_eval_var(private, econtext, param, result);
 				}
 				else
 				{
 					/* Not the optimizable reference, so force to read-only */
-					op->d.cparam.paramfunc = plpgsql_param_eval_var_ro;
 					plpgsql_param_eval_var_ro(private, econtext, param, result);
 				}
 				break;
@@ -6684,7 +6700,6 @@ plpgsql_param_eval_var_check(void *private, ExprContext *econtext,
 	 */
 	result->value = var->value;
 	result->isnull = var->isnull;
-#endif
 }
 
 /*

@@ -437,8 +437,6 @@ typedef struct ExprEvalStep
 			ExecEvalParamCallback paramfunc;	/* add-on evaluation subroutine */
 #define FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAMARG 2
 			void	   *paramarg;	/* private data for same */
-#define FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAMARG_2 3
-			void	   *paramarg2;	/* more private data for same */
 		}			cparam;
 
 		/* for EEOP_CASE_TESTVAL/DOMAIN_TESTVAL */
@@ -825,18 +823,6 @@ typedef struct SubscriptingRefState
 	Datum		prevvalue;
 	bool		prevnull;
 } SubscriptingRefState;
-
-#if 0
-/* Execution step methods used for SubscriptingRef */
-typedef struct SubscriptExecSteps
-{
-	/* See nodes/subscripting.h for more detail about these */
-	ExecEvalBoolSubroutine sbs_check_subscripts;	/* process subscripts */
-	ExecEvalSubroutine sbs_fetch;	/* fetch an element */
-	ExecEvalSubroutine sbs_assign;	/* assign to an element */
-	ExecEvalSubroutine sbs_fetch_old;	/* fetch old value for assignment */
-} SubscriptExecSteps;
-#endif
 
 /* EEOP_JSON_CONSTRUCTOR state, too big to inline */
 typedef struct JsonConstructorExprState
