@@ -318,6 +318,7 @@ llvm_compile_expr(ExprState *state)
 		ExprEvalOp	opcode;
 		LLVMValueRef v_opno;
 		LLVMValueRef v_op;
+		LLVMValueRef v_opdatap;
 		LLVMValueRef v_resvaluep;
 		LLVMValueRef v_resnullp;
 
@@ -328,6 +329,7 @@ llvm_compile_expr(ExprState *state)
 
 		v_opno = l_int32_const(lc, opno);
 		v_op = l_gep(b, StructExprEvalStep, v_steps, &v_opno, 1, "");
+		v_opdatap = l_struct_gep(b, StructExprEvalStep, v_op, FIELDNO_EXPREVALSTEP_D, "exprevalstep_d");
 
 		v_resvaluep = l_ptr_const(op->resvalue, l_ptr(TypeDatum));
 		v_resnullp = l_ptr_const(op->resnull, l_ptr(TypeStorageBool));
@@ -1211,19 +1213,37 @@ llvm_compile_expr(ExprState *state)
 
 			case EEOP_PARAM_CALLBACK:
 				{
+					LLVMValueRef v_cparam_data;
 					LLVMValueRef v_func;
-					LLVMValueRef v_params[3];
+					LLVMValueRef v_funcarg;
+					LLVMValueRef v_funcarg_2;
+					LLVMValueRef v_opparamp;
+					LLVMValueRef v_params[5];
+					LLVMValueRef v_resultp;
 
-					v_func = l_ptr_const(op->d.cparam.paramfunc,
-										 llvm_pg_var_type("TypeExecEvalSubroutine"));
+					v_cparam_data = LLVMBuildBitCast(b, v_opdatap,
+									l_ptr(llvm_pg_var_type("StructExprEvalStepParamCallback")), "");
+					v_func = l_load_struct_gep(b, TypeExecEvalParamCallback, v_cparam_data, FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAMFUNC, "");
+					v_funcarg = l_load_struct_gep(b, TypeVoidPointer, v_cparam_data, FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAMARG, "");
+					v_funcarg_2 = l_load_struct_gep(b, TypeVoidPointer, v_cparam_data, FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAMARG_2, "");
 
-					v_params[0] = v_state;
-					v_params[1] = v_op;
+					v_opparamp = l_struct_gep(b, StructParam, v_cparam_data, FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAM, "");
+					v_resultp = LLVMBuildAlloca(b, StructNullableDatum, "");
+
+					v_params[0] = v_funcarg;
+					v_params[1] = v_funcarg_2;
 					v_params[2] = v_econtext;
+					v_params[3] = v_opparamp;
+					v_params[4] = v_resultp;
 					l_call(b,
 						   LLVMGetFunctionType(ExecEvalSubroutineTemplate),
 						   v_func,
 						   v_params, lengthof(v_params), "");
+
+					LLVMBuildStore(b,
+								   l_load_struct_gep(b, TypeStorageBool, v_resultp, FIELDNO_NULLABLE_DATUM_ISNULL, ""), v_resnullp);
+					LLVMBuildStore(b,
+								   l_load_struct_gep(b, TypeDatum, v_resultp, FIELDNO_NULLABLE_DATUM_DATUM, ""), v_resvaluep);
 
 					LLVMBuildBr(b, opblocks[opno + 1]);
 					break;
@@ -1238,21 +1258,43 @@ llvm_compile_expr(ExprState *state)
 			case EEOP_SBSREF_SUBSCRIPTS:
 				{
 					int			jumpdone = op->d.sbsref_subscript.jumpdone;
+					LLVMValueRef v_cparam_data;
 					LLVMValueRef v_func;
+					LLVMValueRef v_sbs_state;
+					LLVMValueRef v_resultp;
 					LLVMValueRef v_params[3];
 					LLVMValueRef v_ret;
 
-					v_func = l_ptr_const(op->d.sbsref_subscript.subscriptfunc,
-										 llvm_pg_var_type("TypeExecEvalBoolSubroutine"));
+					v_cparam_data = LLVMBuildBitCast(b, v_opdatap, l_ptr(StructExprEvalStepSubscriptsCheck), "");;
 
-					v_params[0] = v_state;
-					v_params[1] = v_op;
-					v_params[2] = v_econtext;
+					v_func = l_load_struct_gep(b, TypeExecEvalSubscriptCheckCallback, v_cparam_data, FIELDNO_EXPREVALSTEPSUBSCRIPTS_CHECK_FUNC, "");
+					v_sbs_state = l_load_struct_gep(b, StructSubscriptingRefState, v_cparam_data, FIELDNO_EXPREVALSTEPSUBSCRIPTS_CHECK_STATE, "");
+					v_resultp = LLVMBuildAlloca(b, StructNullableDatum, "");
+
+					LLVMBuildStore(b,
+								   l_load(b, TypeStorageBool, v_resnullp, ""),
+								   l_load_struct_gep(b, TypeStorageBool, v_resultp, FIELDNO_NULLABLE_DATUM_ISNULL, ""));
+					LLVMBuildStore(b,
+								   l_load(b, TypeDatum, v_resvaluep, ""),
+								   l_load_struct_gep(b, TypeDatum, v_resultp, FIELDNO_NULLABLE_DATUM_DATUM, ""));
+
+					v_params[0] = v_econtext;
+					v_params[1] = v_sbs_state;
+					v_params[2] = v_resultp;
 					v_ret = l_call(b,
-								   LLVMGetFunctionType(ExecEvalBoolSubroutineTemplate),
+								   LLVMGetFunctionType(v_func),
 								   v_func,
 								   v_params, lengthof(v_params), "");
 					v_ret = LLVMBuildZExt(b, v_ret, TypeStorageBool, "");
+
+					LLVMBuildStore(b,
+								   l_load_struct_gep(b, TypeStorageBool, v_resultp,
+													 FIELDNO_NULLABLE_DATUM_ISNULL, ""),
+								   v_resnullp);
+					LLVMBuildStore(b,
+								   l_load_struct_gep(b, TypeDatum, v_resultp,
+													 FIELDNO_NULLABLE_DATUM_DATUM, ""),
+								   v_resvaluep);
 
 					LLVMBuildCondBr(b,
 									LLVMBuildICmp(b, LLVMIntEQ, v_ret,
@@ -1266,19 +1308,40 @@ llvm_compile_expr(ExprState *state)
 			case EEOP_SBSREF_ASSIGN:
 			case EEOP_SBSREF_FETCH:
 				{
+					LLVMValueRef v_cparam_data;
 					LLVMValueRef v_func;
+					LLVMValueRef v_sbs_state;
+					LLVMValueRef v_resultp;
 					LLVMValueRef v_params[3];
 
-					v_func = l_ptr_const(op->d.sbsref.subscriptfunc,
-										 llvm_pg_var_type("TypeExecEvalSubroutine"));
+					/* XXX _CHECK_FUNC or just _FUNC? */
+					v_cparam_data = LLVMBuildBitCast(b, v_opdatap, l_ptr(StructExprEvalStepSubscripts), "");
+					v_func = l_load_struct_gep(b, TypeExecEvalSubscriptCheckCallback, v_cparam_data, FIELDNO_EXPREVALSTEPSUBSCRIPTS_CHECK_FUNC, "");
+					v_sbs_state = l_load_struct_gep(b, StructSubscriptingRefState, v_cparam_data, FIELDNO_EXPREVALSTEPSUBSCRIPTS_CHECK_STATE, "");
+					v_resultp = LLVMBuildAlloca(b, StructNullableDatum, "");
 
-					v_params[0] = v_state;
-					v_params[1] = v_op;
-					v_params[2] = v_econtext;
+					LLVMBuildStore(b, l_load(b, TypeStorageBool, v_resnullp, ""),
+								   l_load_struct_gep(b, TypeStorageBool, v_resultp, FIELDNO_NULLABLE_DATUM_ISNULL, ""));
+					LLVMBuildStore(b, l_load(b, TypeDatum, v_resvaluep, ""),
+								   l_load_struct_gep(b, TypeDatum, v_resultp, FIELDNO_NULLABLE_DATUM_DATUM, ""));
+
+					v_params[0] = v_econtext;
+					v_params[1] = v_sbs_state;
+					v_params[2] = v_resultp;
+					/* XXX Probably wrong */
 					l_call(b,
-						   LLVMGetFunctionType(ExecEvalSubroutineTemplate),
+						   LLVMGetFunctionType(v_func),
 						   v_func,
 						   v_params, lengthof(v_params), "");
+
+					LLVMBuildStore(b,
+								   l_load_struct_gep(b, TypeStorageBool, v_resultp,
+													 FIELDNO_NULLABLE_DATUM_ISNULL, ""),
+								   v_resnullp);
+					LLVMBuildStore(b,
+								   l_load_struct_gep(b, TypeDatum, v_resultp,
+													 FIELDNO_NULLABLE_DATUM_DATUM, ""),
+								   v_resvaluep);
 
 					LLVMBuildBr(b, opblocks[opno + 1]);
 					break;

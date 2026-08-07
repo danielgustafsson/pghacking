@@ -50,8 +50,11 @@ size_t		TypeSizeT;
 Datum		TypeDatum;
 bool		TypeStorageBool;
 
-ExecEvalSubroutine TypeExecEvalSubroutine;
-ExecEvalBoolSubroutine TypeExecEvalBoolSubroutine;
+ExecEvalParamCallback TypeExecEvalParamCallback;
+ExecEvalSubscriptCallback TypeExecEvalSubscriptCallback;
+ExecEvalSubscriptCheckCallback TypeExecEvalSubscriptCheckCallback;
+
+void *TypeVoidPointer;
 
 NullableDatum StructNullableDatum;
 AggState	StructAggState;
@@ -59,6 +62,9 @@ AggStatePerGroupData StructAggStatePerGroupData;
 AggStatePerTransData StructAggStatePerTransData;
 ExprContext StructExprContext;
 ExprEvalStep StructExprEvalStep;
+struct ExprEvalStepParamCallback StructExprEvalStepParamCallback;
+struct ExprEvalStepSubscriptsCheck StructExprEvalStepSubscriptsCheck;
+struct ExprEvalStepSubscripts StructExprEvalStepSubscripts;
 ExprState	StructExprState;
 FunctionCallInfoBaseData StructFunctionCallInfoData;
 HeapTupleData StructHeapTupleData;
@@ -70,6 +76,8 @@ MinimalTupleTableSlot StructMinimalTupleTableSlot;
 TupleDescData StructTupleDescData;
 PlanState	StructPlanState;
 MinimalTupleData StructMinimalTupleData;
+Param StructParam;
+SubscriptingRefState StructSubscriptingRefState;
 
 
 /*

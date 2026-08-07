@@ -394,23 +394,22 @@ static ParamListInfo setup_param_list(PLpgSQL_execstate *estate,
 static ParamExternData *plpgsql_param_fetch(ParamListInfo params,
 											int paramid, bool speculative,
 											ParamExternData *prm);
-static void plpgsql_param_compile(ParamListInfo params, Param *param,
-								  ExprState *state,
-								  Datum *resv, bool *resnull);
-static void plpgsql_param_eval_var_check(ExprState *state, ExprEvalStep *op,
-										 ExprContext *econtext);
-static void plpgsql_param_eval_var_transfer(ExprState *state, ExprEvalStep *op,
-											ExprContext *econtext);
-static void plpgsql_param_eval_var(ExprState *state, ExprEvalStep *op,
-								   ExprContext *econtext);
-static void plpgsql_param_eval_var_ro(ExprState *state, ExprEvalStep *op,
-									  ExprContext *econtext);
-static void plpgsql_param_eval_recfield(ExprState *state, ExprEvalStep *op,
-										ExprContext *econtext);
-static void plpgsql_param_eval_generic(ExprState *state, ExprEvalStep *op,
-									   ExprContext *econtext);
-static void plpgsql_param_eval_generic_ro(ExprState *state, ExprEvalStep *op,
-										  ExprContext *econtext);
+static ExecEvalParamCallback plpgsql_param_compile(ParamListInfo params, const Param *param,
+								  void **private);
+static void plpgsql_param_eval_var_check(void *private, ExprContext *econtext,
+										 const Param *param, NullableDatum *result);
+static void plpgsql_param_eval_var_transfer(void *private, ExprContext *econtext,
+											const Param *paran, NullableDatum *result);
+static void plpgsql_param_eval_var(void *private, ExprContext *econtext,
+								   const Param *param, NullableDatum *result);
+static void plpgsql_param_eval_var_ro(void *private, ExprContext *econtext,
+									  const Param *param, NullableDatum *result);
+static void plpgsql_param_eval_recfield(void *private, ExprContext *econtext,
+										const Param *param, NullableDatum *result);
+static void plpgsql_param_eval_generic(void *private, ExprContext *econtext,
+									   const Param *param, NullableDatum *result);
+static void plpgsql_param_eval_generic_ro(void *private, ExprContext *econtext,
+										  const Param *param, NullableDatum *result);
 static void exec_move_row(PLpgSQL_execstate *estate,
 						  PLpgSQL_variable *target,
 						  HeapTuple tup, TupleDesc tupdesc);
@@ -6522,16 +6521,15 @@ plpgsql_param_fetch(ParamListInfo params,
 /*
  * plpgsql_param_compile		paramCompile callback for plpgsql parameters
  */
-static void
-plpgsql_param_compile(ParamListInfo params, Param *param,
-					  ExprState *state,
-					  Datum *resv, bool *resnull)
+static ExecEvalParamCallback
+plpgsql_param_compile(ParamListInfo params, const Param *param,
+					  void **private)
 {
 	PLpgSQL_execstate *estate;
 	PLpgSQL_expr *expr;
 	int			dno;
 	PLpgSQL_datum *datum;
-	ExprEvalStep scratch;
+	ExecEvalParamCallback paramfunc;
 
 	/* fetch back the hook data */
 	estate = (PLpgSQL_execstate *) params->paramFetchArg;
@@ -6543,10 +6541,6 @@ plpgsql_param_compile(ParamListInfo params, Param *param,
 
 	/* now we can access the target datum */
 	datum = estate->datums[dno];
-
-	scratch.opcode = EEOP_PARAM_CALLBACK;
-	scratch.resvalue = resv;
-	scratch.resnull = resnull;
 
 	/*
 	 * Select appropriate eval function.
@@ -6568,39 +6562,27 @@ plpgsql_param_compile(ParamListInfo params, Param *param,
 		bool		isvarlena = (((PLpgSQL_var *) datum)->datatype->typlen == -1);
 
 		if (isvarlena && dno == expr->target_param && expr->expr_simple_expr)
-			scratch.d.cparam.paramfunc = plpgsql_param_eval_var_check;
+			paramfunc = plpgsql_param_eval_var_check;
 		else if (isvarlena)
-			scratch.d.cparam.paramfunc = plpgsql_param_eval_var_ro;
+			paramfunc = plpgsql_param_eval_var_ro;
 		else
-			scratch.d.cparam.paramfunc = plpgsql_param_eval_var;
+			paramfunc = plpgsql_param_eval_var;
 	}
 	else if (datum->dtype == PLPGSQL_DTYPE_RECFIELD)
-		scratch.d.cparam.paramfunc = plpgsql_param_eval_recfield;
+		paramfunc = plpgsql_param_eval_recfield;
 	else if (datum->dtype == PLPGSQL_DTYPE_PROMISE)
 	{
 		if (((PLpgSQL_var *) datum)->datatype->typlen == -1)
-			scratch.d.cparam.paramfunc = plpgsql_param_eval_generic_ro;
+			paramfunc = plpgsql_param_eval_generic_ro;
 		else
-			scratch.d.cparam.paramfunc = plpgsql_param_eval_generic;
+			paramfunc = plpgsql_param_eval_generic;
 	}
 	else if (datum->dtype == PLPGSQL_DTYPE_REC)
-		scratch.d.cparam.paramfunc = plpgsql_param_eval_generic_ro;
+		paramfunc = plpgsql_param_eval_generic_ro;
 	else
-		scratch.d.cparam.paramfunc = plpgsql_param_eval_generic;
+		paramfunc = plpgsql_param_eval_generic;
 
-	/*
-	 * Note: it's tempting to use paramarg to store the estate pointer and
-	 * thereby save an indirection or two in the eval functions.  But that
-	 * doesn't work because the compiled expression might be used with
-	 * different estates for the same PL/pgSQL function.  Instead, store
-	 * pointers to the PLpgSQL_expr as well as this specific Param, to support
-	 * plpgsql_param_eval_var_check().
-	 */
-	scratch.d.cparam.paramarg = expr;
-	scratch.d.cparam.paramarg2 = param;
-	scratch.d.cparam.paramid = param->paramid;
-	scratch.d.cparam.paramtype = param->paramtype;
-	ExprEvalPushStep(state, &scratch);
+	return paramfunc;
 }
 
 /*
@@ -6617,12 +6599,13 @@ plpgsql_param_compile(ParamListInfo params, Param *param,
  * have used otherwise.
  */
 static void
-plpgsql_param_eval_var_check(ExprState *state, ExprEvalStep *op,
-							 ExprContext *econtext)
+plpgsql_param_eval_var_check(void *private, ExprContext *econtext,
+							 const Param *param, NullableDatum *result)
 {
+#if 0
 	ParamListInfo params;
 	PLpgSQL_execstate *estate;
-	int			dno = op->d.cparam.paramid - 1;
+	int			dno = param->paramid - 1;
 	PLpgSQL_var *var;
 
 	/* fetch back the hook data */
@@ -6642,14 +6625,14 @@ plpgsql_param_eval_var_check(ExprState *state, ExprEvalStep *op,
 		VARATT_IS_EXTERNAL_EXPANDED_RW(DatumGetPointer(var->value)))
 	{
 		PLpgSQL_expr *expr = (PLpgSQL_expr *) op->d.cparam.paramarg;
-		Param	   *param = (Param *) op->d.cparam.paramarg2;
+		Param	   *param2 = (Param *) op->d.cparam.paramarg2;
 
 		/*
 		 * We might have already figured this out while evaluating some other
 		 * Param referencing the same variable, so check expr_rwopt first.
 		 */
 		if (expr->expr_rwopt == PLPGSQL_RWOPT_UNKNOWN)
-			exec_check_rw_parameter(expr, op->d.cparam.paramid);
+			exec_check_rw_parameter(expr, param->paramid);
 
 		/*
 		 * Update the callback pointer to match what we decided to do, so that
@@ -6664,43 +6647,44 @@ plpgsql_param_eval_var_check(ExprState *state, ExprEvalStep *op,
 			case PLPGSQL_RWOPT_NOPE:
 				/* Force the value to read-only in all future executions */
 				op->d.cparam.paramfunc = plpgsql_param_eval_var_ro;
-				plpgsql_param_eval_var_ro(state, op, econtext);
+				plpgsql_param_eval_var_ro(private, econtext, param, result);
 				break;
 			case PLPGSQL_RWOPT_TRANSFER:
 				/* There can be only one matching Param in this case */
-				Assert(param == expr->expr_rw_param);
+				Assert(param2 == expr->expr_rw_param);
 				/* When the value is read/write, transfer to exec context */
 				op->d.cparam.paramfunc = plpgsql_param_eval_var_transfer;
-				plpgsql_param_eval_var_transfer(state, op, econtext);
+				plpgsql_param_eval_var_transfer(private, econtext, param, result);
 				break;
 			case PLPGSQL_RWOPT_INPLACE:
-				if (param == expr->expr_rw_param)
+				if (param2 == expr->expr_rw_param)
 				{
 					/* When the value is read/write, deliver it as-is */
 					op->d.cparam.paramfunc = plpgsql_param_eval_var;
-					plpgsql_param_eval_var(state, op, econtext);
+					plpgsql_param_eval_var(private, econtext, param, result);
 				}
 				else
 				{
 					/* Not the optimizable reference, so force to read-only */
 					op->d.cparam.paramfunc = plpgsql_param_eval_var_ro;
-					plpgsql_param_eval_var_ro(state, op, econtext);
+					plpgsql_param_eval_var_ro(private, econtext, param, result);
 				}
 				break;
 		}
 		return;
 	}
 
+	/* safety check -- an assertion should be sufficient */
+	Assert(var->datatype->typoid == param->paramtype);
+
 	/*
 	 * Otherwise, continue to postpone that decision, and execute an inlined
 	 * version of exec_eval_datum().  Although this value could potentially
 	 * need MakeExpandedObjectReadOnly, we know it doesn't right now.
 	 */
-	*op->resvalue = var->value;
-	*op->resnull = var->isnull;
-
-	/* safety check -- an assertion should be sufficient */
-	Assert(var->datatype->typoid == op->d.cparam.paramtype);
+	result->value = var->value;
+	result->isnull = var->isnull;
+#endif
 }
 
 /*
@@ -6714,12 +6698,12 @@ plpgsql_param_eval_var_check(ExprState *state, ExprEvalStep *op,
  * execution.
  */
 static void
-plpgsql_param_eval_var_transfer(ExprState *state, ExprEvalStep *op,
-								ExprContext *econtext)
+plpgsql_param_eval_var_transfer(void *private, ExprContext *econtext,
+								const Param *param, NullableDatum *result)
 {
 	ParamListInfo params;
 	PLpgSQL_execstate *estate;
-	int			dno = op->d.cparam.paramid - 1;
+	int			dno = param->paramid - 1;
 	PLpgSQL_var *var;
 
 	/* fetch back the hook data */
@@ -6730,6 +6714,9 @@ plpgsql_param_eval_var_transfer(ExprState *state, ExprEvalStep *op,
 	/* now we can access the target datum */
 	var = (PLpgSQL_var *) estate->datums[dno];
 	Assert(var->dtype == PLPGSQL_DTYPE_VAR);
+
+	/* safety check -- an assertion should be sufficient */
+	Assert(var->datatype->typoid == param->paramtype);
 
 	/*
 	 * If the variable's current value is a R/W expanded object, transfer its
@@ -6741,9 +6728,9 @@ plpgsql_param_eval_var_transfer(ExprState *state, ExprEvalStep *op,
 	if (!var->isnull &&
 		VARATT_IS_EXTERNAL_EXPANDED_RW(DatumGetPointer(var->value)))
 	{
-		*op->resvalue = TransferExpandedObject(var->value,
+		result->value = TransferExpandedObject(var->value,
 											   get_eval_mcontext(estate));
-		*op->resnull = false;
+		result->isnull = false;
 
 		var->value = (Datum) 0;
 		var->isnull = true;
@@ -6755,12 +6742,9 @@ plpgsql_param_eval_var_transfer(ExprState *state, ExprEvalStep *op,
 		 * Otherwise we can pass the variable's value directly; we now know
 		 * that MakeExpandedObjectReadOnly isn't needed.
 		 */
-		*op->resvalue = var->value;
-		*op->resnull = var->isnull;
+		result->value = var->value;
+		result->isnull = var->isnull;
 	}
-
-	/* safety check -- an assertion should be sufficient */
-	Assert(var->datatype->typoid == op->d.cparam.paramtype);
 }
 
 /*
@@ -6770,12 +6754,12 @@ plpgsql_param_eval_var_transfer(ExprState *state, ExprEvalStep *op,
  * we do not need to invoke MakeExpandedObjectReadOnly.
  */
 static void
-plpgsql_param_eval_var(ExprState *state, ExprEvalStep *op,
-					   ExprContext *econtext)
+plpgsql_param_eval_var(void *private, ExprContext *econtext, const Param *param,
+					   NullableDatum *result)
 {
 	ParamListInfo params;
 	PLpgSQL_execstate *estate;
-	int			dno = op->d.cparam.paramid - 1;
+	int			dno = param->paramid - 1;
 	PLpgSQL_var *var;
 
 	/* fetch back the hook data */
@@ -6787,12 +6771,12 @@ plpgsql_param_eval_var(ExprState *state, ExprEvalStep *op,
 	var = (PLpgSQL_var *) estate->datums[dno];
 	Assert(var->dtype == PLPGSQL_DTYPE_VAR);
 
-	/* inlined version of exec_eval_datum() */
-	*op->resvalue = var->value;
-	*op->resnull = var->isnull;
-
 	/* safety check -- an assertion should be sufficient */
-	Assert(var->datatype->typoid == op->d.cparam.paramtype);
+	Assert(var->datatype->typoid == param->paramtype);
+
+	/* inlined version of exec_eval_datum() */
+	result->value = var->value;
+	result->isnull = var->isnull;
 }
 
 /*
@@ -6802,12 +6786,12 @@ plpgsql_param_eval_var(ExprState *state, ExprEvalStep *op,
  * we need to invoke MakeExpandedObjectReadOnly.
  */
 static void
-plpgsql_param_eval_var_ro(ExprState *state, ExprEvalStep *op,
-						  ExprContext *econtext)
+plpgsql_param_eval_var_ro(void *private, ExprContext *econtext,
+						  const Param *param, NullableDatum *result)
 {
 	ParamListInfo params;
 	PLpgSQL_execstate *estate;
-	int			dno = op->d.cparam.paramid - 1;
+	int			dno = param->paramid - 1;
 	PLpgSQL_var *var;
 
 	/* fetch back the hook data */
@@ -6819,17 +6803,15 @@ plpgsql_param_eval_var_ro(ExprState *state, ExprEvalStep *op,
 	var = (PLpgSQL_var *) estate->datums[dno];
 	Assert(var->dtype == PLPGSQL_DTYPE_VAR);
 
+	/* safety check -- an assertion should be sufficient */
+	Assert(var->datatype->typoid == param->paramtype);
+
 	/*
 	 * Inlined version of exec_eval_datum() ... and while we're at it, force
 	 * expanded datums to read-only.
 	 */
-	*op->resvalue = MakeExpandedObjectReadOnly(var->value,
-											   var->isnull,
-											   -1);
-	*op->resnull = var->isnull;
-
-	/* safety check -- an assertion should be sufficient */
-	Assert(var->datatype->typoid == op->d.cparam.paramtype);
+	result->isnull = var->isnull;
+	result->value = MakeExpandedObjectReadOnly(var->value, var->isnull, -1);
 }
 
 /*
@@ -6839,12 +6821,12 @@ plpgsql_param_eval_var_ro(ExprState *state, ExprEvalStep *op,
  * we never need to invoke MakeExpandedObjectReadOnly.
  */
 static void
-plpgsql_param_eval_recfield(ExprState *state, ExprEvalStep *op,
-							ExprContext *econtext)
+plpgsql_param_eval_recfield(void *private, ExprContext *econtext,
+							const Param *param, NullableDatum *result)
 {
 	ParamListInfo params;
 	PLpgSQL_execstate *estate;
-	int			dno = op->d.cparam.paramid - 1;
+	int			dno = param->paramid - 1;
 	PLpgSQL_recfield *recfield;
 	PLpgSQL_rec *rec;
 	ExpandedRecordHeader *erh;
@@ -6889,19 +6871,18 @@ plpgsql_param_eval_recfield(ExprState *state, ExprEvalStep *op,
 		recfield->rectupledescid = erh->er_tupdesc_id;
 	}
 
-	/* OK to fetch the field value. */
-	*op->resvalue = expanded_record_get_field(erh,
-											  recfield->finfo.fnumber,
-											  op->resnull);
-
 	/* safety check -- needed for, eg, record fields */
-	if (unlikely(recfield->finfo.ftypeid != op->d.cparam.paramtype))
+	if (unlikely(recfield->finfo.ftypeid != param->paramtype))
 		ereport(ERROR,
 				(errcode(ERRCODE_DATATYPE_MISMATCH),
 				 errmsg("type of parameter %d (%s) does not match that when preparing the plan (%s)",
-						op->d.cparam.paramid,
+						param->paramid,
 						format_type_be(recfield->finfo.ftypeid),
-						format_type_be(op->d.cparam.paramtype))));
+						format_type_be(param->paramtype))));
+
+	/* OK to fetch the field value. */
+	result->value = expanded_record_get_field(erh, recfield->finfo.fnumber,
+											  &result->isnull);
 }
 
 /*
@@ -6911,12 +6892,12 @@ plpgsql_param_eval_recfield(ExprState *state, ExprEvalStep *op,
  * MakeExpandedObjectReadOnly.
  */
 static void
-plpgsql_param_eval_generic(ExprState *state, ExprEvalStep *op,
-						   ExprContext *econtext)
+plpgsql_param_eval_generic(void *private, ExprContext *econtext,
+						   const Param *param, NullableDatum *result)
 {
 	ParamListInfo params;
 	PLpgSQL_execstate *estate;
-	int			dno = op->d.cparam.paramid - 1;
+	int			dno = param->paramid - 1;
 	PLpgSQL_datum *datum;
 	Oid			datumtype;
 	int32		datumtypmod;
@@ -6932,16 +6913,16 @@ plpgsql_param_eval_generic(ExprState *state, ExprEvalStep *op,
 	/* fetch datum's value */
 	exec_eval_datum(estate, datum,
 					&datumtype, &datumtypmod,
-					op->resvalue, op->resnull);
+					&result->value, &result->isnull);
 
 	/* safety check -- needed for, eg, record fields */
-	if (unlikely(datumtype != op->d.cparam.paramtype))
+	if (unlikely(datumtype != param->paramtype))
 		ereport(ERROR,
 				(errcode(ERRCODE_DATATYPE_MISMATCH),
 				 errmsg("type of parameter %d (%s) does not match that when preparing the plan (%s)",
-						op->d.cparam.paramid,
+						param->paramid,
 						format_type_be(datumtype),
-						format_type_be(op->d.cparam.paramtype))));
+						format_type_be(param->paramtype))));
 }
 
 /*
@@ -6951,12 +6932,12 @@ plpgsql_param_eval_generic(ExprState *state, ExprEvalStep *op,
  * MakeExpandedObjectReadOnly (hence, variable must be of a varlena type).
  */
 static void
-plpgsql_param_eval_generic_ro(ExprState *state, ExprEvalStep *op,
-							  ExprContext *econtext)
+plpgsql_param_eval_generic_ro(void *private, ExprContext *econtext,
+							  const Param *param, NullableDatum *result)
 {
 	ParamListInfo params;
 	PLpgSQL_execstate *estate;
-	int			dno = op->d.cparam.paramid - 1;
+	int			dno = param->paramid - 1;
 	PLpgSQL_datum *datum;
 	Oid			datumtype;
 	int32		datumtypmod;
@@ -6972,21 +6953,19 @@ plpgsql_param_eval_generic_ro(ExprState *state, ExprEvalStep *op,
 	/* fetch datum's value */
 	exec_eval_datum(estate, datum,
 					&datumtype, &datumtypmod,
-					op->resvalue, op->resnull);
+					&result->value, &result->isnull);
 
 	/* safety check -- needed for, eg, record fields */
-	if (unlikely(datumtype != op->d.cparam.paramtype))
+	if (unlikely(datumtype != param->paramtype))
 		ereport(ERROR,
 				(errcode(ERRCODE_DATATYPE_MISMATCH),
 				 errmsg("type of parameter %d (%s) does not match that when preparing the plan (%s)",
-						op->d.cparam.paramid,
+						param->paramid,
 						format_type_be(datumtype),
-						format_type_be(op->d.cparam.paramtype))));
+						format_type_be(param->paramtype))));
 
 	/* force the value to read-only */
-	*op->resvalue = MakeExpandedObjectReadOnly(*op->resvalue,
-											   *op->resnull,
-											   -1);
+	result->value = MakeExpandedObjectReadOnly(result->value, result->isnull, -1);
 }
 
 

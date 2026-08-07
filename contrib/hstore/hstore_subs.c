@@ -92,11 +92,10 @@ hstore_subscript_transform(SubscriptingRef *sbsref,
  * upperindex[] array.
  */
 static void
-hstore_subscript_fetch(ExprState *state,
-					   ExprEvalStep *op,
-					   ExprContext *econtext)
+hstore_subscript_fetch(ExprContext *econtext,
+					   SubscriptingRefState *sbsrefstate,
+					   NullableDatum *result)
 {
-	SubscriptingRefState *sbsrefstate = op->d.sbsref.state;
 	HStore	   *hs;
 	text	   *key;
 	HEntry	   *entries;
@@ -104,17 +103,17 @@ hstore_subscript_fetch(ExprState *state,
 	text	   *out;
 
 	/* Should not get here if source hstore is null */
-	Assert(!(*op->resnull));
+	Assert(!(result->isnull));
 
 	/* Check for null subscript */
 	if (sbsrefstate->upperindexnull[0])
 	{
-		*op->resnull = true;
+		result->isnull = true;
 		return;
 	}
 
 	/* OK, fetch/detoast the hstore and subscript */
-	hs = DatumGetHStoreP(*op->resvalue);
+	hs = DatumGetHStoreP(result->value);
 	key = DatumGetTextPP(sbsrefstate->upperindex[0]);
 
 	/* The rest is basically the same as hstore_fetchval() */
@@ -124,14 +123,14 @@ hstore_subscript_fetch(ExprState *state,
 
 	if (idx < 0 || HSTORE_VALISNULL(entries, idx))
 	{
-		*op->resnull = true;
+		result->isnull = true;
 		return;
 	}
 
 	out = cstring_to_text_with_len(HSTORE_VAL(entries, STRPTR(hs), idx),
 								   HSTORE_VALLEN(entries, idx));
 
-	*op->resvalue = PointerGetDatum(out);
+	result->value = PointerGetDatum(out);
 }
 
 /*
@@ -141,11 +140,10 @@ hstore_subscript_fetch(ExprState *state,
  * SubscriptingRefState's replacevalue/replacenull.
  */
 static void
-hstore_subscript_assign(ExprState *state,
-						ExprEvalStep *op,
-						ExprContext *econtext)
+hstore_subscript_assign(ExprContext *econtext,
+						SubscriptingRefState *sbsrefstate,
+						NullableDatum *result)
 {
-	SubscriptingRefState *sbsrefstate = op->d.sbsref.state;
 	text	   *key;
 	Pairs		p;
 	HStore	   *out;
@@ -178,7 +176,7 @@ hstore_subscript_assign(ExprState *state,
 		p.isnull = false;
 	}
 
-	if (*op->resnull)
+	if (result->isnull)
 	{
 		/* Just build a one-element hstore (cf. hstore_from_text) */
 		out = hstorePairs(&p, 1, p.keylen + p.vallen);
@@ -189,7 +187,7 @@ hstore_subscript_assign(ExprState *state,
 		 * Otherwise, merge the new key into the hstore.  Based on
 		 * hstore_concat.
 		 */
-		HStore	   *hs = DatumGetHStoreP(*op->resvalue);
+		HStore	   *hs = DatumGetHStoreP(result->value);
 		int			s1count = HS_COUNT(hs);
 		int			outcount = 0;
 		int			vsize;
@@ -254,8 +252,8 @@ hstore_subscript_assign(ExprState *state,
 		HS_FINALIZE(out, outcount, bufd, pd);
 	}
 
-	*op->resvalue = PointerGetDatum(out);
-	*op->resnull = false;
+	result->value = PointerGetDatum(out);
+	result->isnull = false;
 }
 
 /*

@@ -15,6 +15,7 @@
 #define PARAMS_H
 
 /* to avoid including other headers */
+typedef struct ExprContext ExprContext;
 typedef struct ExprState ExprState;
 typedef struct Param Param;
 typedef struct ParseState ParseState;
@@ -67,10 +68,10 @@ typedef struct ParseState ParseState;
  *	  in trying to fetch the parameter value, and should report an invalid
  *	  parameter instead.
  *
- *	  If paramCompile isn't null, then it controls what execExpr.c compiles
- *	  for PARAM_EXTERN Param nodes --- typically, this hook would emit a
- *	  EEOP_PARAM_CALLBACK step.  This allows unnecessary work to be
- *	  optimized away in compiled expressions.
+ *	  If paramCompile isn't null, execExpr.c generates a EEOP_PARAM_CALLBACK
+ *	  step for the parameter, which in turn will call the function returned by
+ *	  the ParamCompileHook.  This allows unnecessary work to be optimized away
+ *	  in compiled expressions.
  *
  *	  If parserSetup isn't null, then it is called to re-instantiate the
  *	  original parsing hooks when a query needs to be re-parsed/planned.
@@ -100,10 +101,13 @@ typedef ParamExternData *(*ParamFetchHook) (ParamListInfo params,
 											int paramid, bool speculative,
 											ParamExternData *workspace);
 
-typedef void (*ParamCompileHook) (ParamListInfo params, Param *param,
-								  ExprState *state,
-								  Datum *resv, bool *resnull);
-
+typedef void (*ExecEvalParamCallback) (void *callback_private,
+									   struct ExprContext *econtext,
+									   const struct Param *param,
+									   NullableDatum *result);
+typedef ExecEvalParamCallback (*ParamCompileHook) (ParamListInfo params,
+												   const struct Param *param,
+												   void **callback_private);
 typedef void (*ParserSetupHook) (ParseState *pstate, void *arg);
 
 typedef struct ParamListInfoData

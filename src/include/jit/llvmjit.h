@@ -76,6 +76,10 @@ extern PGDLLIMPORT LLVMTypeRef TypePGFunction;
 extern PGDLLIMPORT LLVMTypeRef TypeSizeT;
 extern PGDLLIMPORT LLVMTypeRef TypeDatum;
 extern PGDLLIMPORT LLVMTypeRef TypeStorageBool;
+extern PGDLLIMPORT LLVMTypeRef TypeExecEvalParamCallback;
+extern PGDLLIMPORT LLVMTypeRef TypeExecEvalSubscriptCheckCallback;
+
+extern PGDLLIMPORT LLVMTypeRef TypeVoidPointer;
 
 extern PGDLLIMPORT LLVMTypeRef StructNullableDatum;
 extern PGDLLIMPORT LLVMTypeRef StructTupleDescData;
@@ -89,11 +93,16 @@ extern PGDLLIMPORT LLVMTypeRef StructMemoryContextData;
 extern PGDLLIMPORT LLVMTypeRef StructFunctionCallInfoData;
 extern PGDLLIMPORT LLVMTypeRef StructExprContext;
 extern PGDLLIMPORT LLVMTypeRef StructExprEvalStep;
+extern PGDLLIMPORT LLVMTypeRef StructExprEvalStepParamCallback;
+extern PGDLLIMPORT LLVMTypeRef StructExprEvalStepSubscripts;
+extern PGDLLIMPORT LLVMTypeRef StructExprEvalStepSubscriptsCheck;
 extern PGDLLIMPORT LLVMTypeRef StructExprState;
 extern PGDLLIMPORT LLVMTypeRef StructAggState;
 extern PGDLLIMPORT LLVMTypeRef StructAggStatePerTransData;
 extern PGDLLIMPORT LLVMTypeRef StructAggStatePerGroupData;
 extern PGDLLIMPORT LLVMTypeRef StructPlanState;
+extern PGDLLIMPORT LLVMTypeRef StructParam;
+extern PGDLLIMPORT LLVMTypeRef StructSubscriptingRefState;
 
 extern PGDLLIMPORT LLVMValueRef AttributeTemplate;
 extern PGDLLIMPORT LLVMValueRef ExecEvalBoolSubroutineTemplate;

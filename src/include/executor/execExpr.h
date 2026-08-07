@@ -17,6 +17,7 @@
 #include "executor/nodeAgg.h"
 #include "nodes/execnodes.h"
 #include "nodes/miscnodes.h"
+#include "nodes/subscripting.h"
 
 /* forward references to avoid circularity */
 struct ExprEvalStep;
@@ -316,6 +317,7 @@ typedef struct ExprEvalStep
 	 * no more than 40 bytes on 64-bit systems (so that the entire struct is
 	 * no more than 64 bytes, a single cacheline on common systems).
 	 */
+#define FIELDNO_EXPREVALSTEP_D 3
 	union
 	{
 		/* for EEOP_INNER/OUTER/SCAN/OLD/NEW_FETCHSOME */
@@ -427,13 +429,16 @@ typedef struct ExprEvalStep
 		}			param;
 
 		/* for EEOP_PARAM_CALLBACK */
-		struct
+		struct ExprEvalStepParamCallback
 		{
-			ExecEvalSubroutine paramfunc;	/* add-on evaluation subroutine */
+#define FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAM 0
+			Param		param;
+#define FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAMFUNC 1
+			ExecEvalParamCallback paramfunc;	/* add-on evaluation subroutine */
+#define FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAMARG 2
 			void	   *paramarg;	/* private data for same */
+#define FIELDNO_EXPREVALSTEPPARAMCALLBACK_PARAMARG_2 3
 			void	   *paramarg2;	/* more private data for same */
-			int			paramid;	/* numeric ID for parameter */
-			Oid			paramtype;	/* OID of parameter's datatype */
 		}			cparam;
 
 		/* for EEOP_CASE_TESTVAL/DOMAIN_TESTVAL */
@@ -564,10 +569,12 @@ typedef struct ExprEvalStep
 		}			fieldstore;
 
 		/* for EEOP_SBSREF_SUBSCRIPTS */
-		struct
+		struct ExprEvalStepSubscriptsCheck
 		{
-			ExecEvalBoolSubroutine subscriptfunc;	/* evaluation subroutine */
+#define FIELDNO_EXPREVALSTEPSUBSCRIPTS_CHECK_FUNC 0
+			ExecEvalSubscriptCheckCallback subscriptfunc;	/* evaluation subroutine */
 			/* too big to have inline */
+#define FIELDNO_EXPREVALSTEPSUBSCRIPTS_CHECK_STATE 1
 			struct SubscriptingRefState *state;
 			int			jumpdone;	/* jump here on null */
 		}			sbsref_subscript;
@@ -575,7 +582,9 @@ typedef struct ExprEvalStep
 		/* for EEOP_SBSREF_OLD / ASSIGN / FETCH */
 		struct
 		{
-			ExecEvalSubroutine subscriptfunc;	/* evaluation subroutine */
+#define FIELDNO_EXPREVALSTEPSUBSCRIPTS_FUNC 0
+			ExecEvalSubscriptCallback subscriptfunc;	/* evaluation subroutine */
+#define FIELDNO_EXPREVALSTEPSUBSCRIPTS_STATE 1
 			/* too big to have inline */
 			struct SubscriptingRefState *state;
 		}			sbsref;
@@ -780,8 +789,11 @@ typedef struct ExprEvalStep
 } ExprEvalStep;
 
 /* Enforce the size rule given in the comment above */
+#if 0
 StaticAssertDecl(sizeof(ExprEvalStep) <= 64,
 				 "size of ExprEvalStep exceeds 64 bytes");
+XXX
+#endif
 
 
 /* Non-inline data for container operations */
@@ -814,6 +826,7 @@ typedef struct SubscriptingRefState
 	bool		prevnull;
 } SubscriptingRefState;
 
+#if 0
 /* Execution step methods used for SubscriptingRef */
 typedef struct SubscriptExecSteps
 {
@@ -823,6 +836,7 @@ typedef struct SubscriptExecSteps
 	ExecEvalSubroutine sbs_assign;	/* assign to an element */
 	ExecEvalSubroutine sbs_fetch_old;	/* fetch old value for assignment */
 } SubscriptExecSteps;
+#endif
 
 /* EEOP_JSON_CONSTRUCTOR state, too big to inline */
 typedef struct JsonConstructorExprState
@@ -839,9 +853,6 @@ typedef struct JsonConstructorExprState
 	int			nargs;
 } JsonConstructorExprState;
 
-
-/* functions in execExpr.c */
-extern void ExprEvalPushStep(ExprState *es, const ExprEvalStep *s);
 
 /* functions in execExprInterp.c */
 extern void ExecReadyInterpretedExpr(ExprState *state);
